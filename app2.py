@@ -66,7 +66,7 @@ buzzer.freq(2000)
 buzzer.duty_u16(0)
 
 
-BUZZER_VOLUME = 1000
+BUZZER_VOLUME = 1500
 
 
 # =================================
