@@ -216,8 +216,6 @@ while True:
         print("Jarak:", jarak, "cm")
     else:
         print("Jarak: Gagal dibaca")
-
-    print("ADC:", nilai)
     print("Kelembapan:", kelembapan, "%")
 
     # Cek pembaruan setiap 60 detik
