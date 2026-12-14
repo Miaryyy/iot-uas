@@ -257,7 +257,7 @@ def set_pump(status):
 
     if status:
         buzzer.duty_u16(BUZZER_VOLUME)
-        led.value(1)
+        led.value(0)
     else:
         buzzer.duty_u16(0)
         led.value(0)
