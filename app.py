@@ -18,6 +18,25 @@ URL = "https://raw.githubusercontent.com/Miaryyy/iot-uas/main/app.py"
 
 CHECK_INTERVAL = 60000
 
+MQTT_BROKER = "broker.emqx.io"
+MQTT_PORT = 1883
+
+
+GROUP = "2420304011"
+
+
+CLIENT_ID = "trjt-uas-" + GROUP + "-p1"
+
+
+TOPIC_DATA = (
+    "trjt/uas/" + GROUP + "/telemetry"
+).encode()
+
+
+TOPIC_PUMP = (
+    "trjt/uas/" + GROUP + "/pompa"
+).encode()
+
 # =========================
 # LED
 # =========================
