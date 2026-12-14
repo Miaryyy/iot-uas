@@ -50,8 +50,8 @@ soil.atten(ADC.ATTN_11DB)
 soil.width(ADC.WIDTH_12BIT)
 
 
-trig = Pin(5, Pin.OUT)
-echo = Pin(18, Pin.IN)
+trig = Pin(22, Pin.OUT)
+echo = Pin(23, Pin.IN)
 
 
 # =================================
