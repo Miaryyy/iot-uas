@@ -214,9 +214,10 @@ while True:
 
     if jarak is not None:
         print("Jarak:", jarak, "cm")
+        print("Kelembapan:", kelembapan, "%")
     else:
         print("Jarak: Gagal dibaca")
-    print("Kelembapan:", kelembapan, "%")
+        print("Kelembapan:", kelembapan, "%")
 
     # Cek pembaruan setiap 60 detik
     if time.ticks_diff(
