@@ -53,6 +53,8 @@ soil.width(ADC.WIDTH_12BIT)
 trig = Pin(22, Pin.OUT)
 echo = Pin(23, Pin.IN)
 
+led = Pin(19, Pin.OUT)
+
 
 # =================================
 # BUZZER
@@ -255,8 +257,10 @@ def set_pump(status):
 
     if status:
         buzzer.duty_u16(BUZZER_VOLUME)
+        led.value(1)
     else:
         buzzer.duty_u16(0)
+        led.value(0)
 
 
     print(
