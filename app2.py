@@ -2,478 +2,199 @@ import network
 import time
 import machine
 import json
-
-
-from machine import Pin, ADC, PWM
+import urequests
+import re
+from machine import Pin, ADC
 from umqtt.simple import MQTTClient
 
-
-# =================================
-# IDENTITAS
-# =================================
-
-
+# ==========================================
+# IDENTITAS & VERSI (OTA)
+# ==========================================
 NIM = "2420304011"
 DEVICE_ID = "esp32-" + NIM
+VERSION = "2.0.0" 
+GITHUB_RAW_URL = "https://raw.githubusercontent.com/Miaryyy/iot-uas/main/app2.py"
 
-
-# =================================
-# WIFI
-# =================================
-
-
-WIFI_SSID = "Miaryyy"
-WIFI_PASSWORD = "sweetbutter"
-
-
-# =================================
-# MQTT
-# =================================
-
+# ==========================================
+# KONFIGURASI WIFI & MQTT
+# ==========================================
+WIFI_SSID = "Wokwi-GUEST"
+WIFI_PASSWORD = ""
 
 MQTT_BROKER = "broker.emqx.io"
 MQTT_PORT = 1883
-MQTT_CLIENT_ID = "uas-" + NIM
+MQTT_CLIENT_ID = f"esp32-uas-{NIM}-{time.ticks_ms()}"
+TOPIC_TELEMETRY = f"trjt/uas/{NIM}/telemetry"
+TOPIC_COMMAND = f"trjt/uas/{NIM}/command"
 
+# ==========================================
+# KONFIGURASI PIN & THRESHOLD
+# ==========================================
+PIN_TRIG = 5
+PIN_ECHO = 18
+PIN_SOIL = 34
+PIN_PUMP = 26  # LED/Relay pompa
 
-TOPIC_TELEMETRY = b"trjt/uas/2420304011/telemetry"
-TOPIC_COMMAND = b"trjt/uas/2420304011/pompa"
+THRESHOLD_ON = 45   # Pompa nyala jika kelembapan < 40%
+THRESHOLD_OFF = 75  # Pompa mati jika kelembapan >= 70%
 
-
-# =================================
-# KONFIGURASI SENSOR
-# =================================
-
-
-soil = ADC(Pin(34))
+trig = Pin(PIN_TRIG, Pin.OUT)
+echo = Pin(PIN_ECHO, Pin.IN)
+soil = ADC(Pin(PIN_SOIL))
 soil.atten(ADC.ATTN_11DB)
-soil.width(ADC.WIDTH_12BIT)
+pump = Pin(PIN_PUMP, Pin.OUT)
 
+status_pompa = "OFF"
+manual_mode = False
 
-trig = Pin(22, Pin.OUT)
-echo = Pin(23, Pin.IN)
-
-led = Pin(19, Pin.OUT)
-
-
-# =================================
-# BUZZER
-# =================================
-
-
-buzzer = PWM(Pin(18))
-buzzer.freq(2000)
-buzzer.duty_u16(0)
-
-
-BUZZER_VOLUME = 1500
-
-
-# =================================
-# KALIBRASI SOIL MOISTURE
-# =================================
-
-
-DRY_RAW = 3000
-WET_RAW = 1300
-
-
-# =================================
-# VARIABEL SISTEM
-# =================================
-
-
-pump_status = False
-remote_until = 0
-
-
-mqtt = None
-wifi = network.WLAN(network.STA_IF)
-
-
-# =================================
-# KONEKSI WIFI
-# =================================
-
-
+# ==========================================
+# FUNGSI WIFI
+# ==========================================
 def connect_wifi():
+    wlan = network.WLAN(network.STA_IF)
+    wlan.active(True)
+    if not wlan.isconnected():
+        print("[WiFi] Menghubungkan ke WiFi...", end="")
+        wlan.connect(WIFI_SSID, WIFI_PASSWORD)
+        while not wlan.isconnected():
+            print(".", end="")
+            time.sleep(0.5)
+    print("\n[WiFi] Terhubung! IP:", wlan.ifconfig()[0])
 
-
-    wifi.active(True)
-
-
-    if wifi.isconnected():
-        print("WiFi sudah terhubung")
-        return
-
-
-    print("Menghubungkan WiFi...")
-
-
+# ==========================================
+# FUNGSI OTA VIA GITHUB
+# ==========================================
+def cek_ota_github(url_raw, versi_sekarang):
     try:
-        wifi.disconnect()
+        print("[OTA] Mengecek pembaruan di GitHub...")
+        res = urequests.get(url_raw)
+        if res.status_code == 200:
+            kode_baru = res.text
+            res.close()
+            
+            match = re.search(r'VERSION\s*=\s*"([^"]+)"', kode_baru)
+            if match:
+                versi_github = match.group(1)
+                print(f"[OTA] Versi lokal: {versi_sekarang} | Versi GitHub: {versi_github}")
+                if versi_github != versi_sekarang:
+                    print("[OTA] Versi baru ditemukan! Memperbarui main.py...")
+                    with open("main.py", "w") as f:
+                        f.write(kode_baru)
+                    print("[OTA] Update berhasil! Restarting ESP32...")
+                    time.sleep(1)
+                    machine.reset()
+                else:
+                    print("[OTA] Sudah menggunakan versi terbaru.")
+            else:
+                print("[OTA] Tag VERSION tidak ditemukan di file GitHub.")
+        else:
+            print(f"[OTA] Gagal akses GitHub. Status: {res.status_code}")
+            res.close()
+    except Exception as e:
+        print("[OTA] Error:", e)
+
+# ==========================================
+# FUNGSI BACA SENSOR
+# ==========================================
+def baca_tinggi_tanaman():
+    try:
+        trig.off()
+        time.sleep_us(2)
+        trig.on()
+        time.sleep_us(10)
+        trig.off()
+        
+        duration = machine.time_pulse_us(echo, 1, 30000)
+        if duration < 0:
+            return 0.0
+        jarak_cm = (duration * 0.0343) / 2
+        return round(jarak_cm, 2)
     except:
-        pass
-
-
-    time.sleep(5)
-
-
-    wifi.connect(WIFI_SSID, WIFI_PASSWORD)
-
-
-    timeout = 20
-
-
-    while not wifi.isconnected() and timeout > 0:
-        print("Menunggu WiFi...")
-        time.sleep(5)
-        timeout -= 1
-
-
-    if wifi.isconnected():
-        print("WiFi berhasil terhubung")
-        print("IP:", wifi.ifconfig())
-    else:
-        raise Exception("WiFi gagal terhubung")
-
-
-# =================================
-# MEMBACA KELEMBAPAN TANAH
-# =================================
-
-
-def read_soil():
-
-
-    raw = soil.read()
-
-
-    moisture = (
-        (DRY_RAW - raw) /
-        (DRY_RAW - WET_RAW)
-    ) * 100
-
-
-    moisture = max(0, min(100, moisture))
-
-
-    return raw, round(moisture, 1)
-
-
-# =================================
-# MEMBACA HC-SR04
-# =================================
-
-
-def read_distance():
-
-
-    trig.off()
-    time.sleep_us(2)
-
-
-    trig.on()
-    time.sleep_us(10)
-    trig.off()
-
-
-    duration = machine.time_pulse_us(
-        echo, 1, 30000
-    )
-
-
-    if duration < 0:
-        return None
-
-
-    distance = (duration * 0.0343) / 2
-
-
-    return round(distance, 1)
-
-
-# =================================
-# MENGHITUNG TINGGI TANAMAN
-# =================================
-
-
-def read_plant_height():
-
-
-    distance = read_distance()
-
-
-    if distance is None:
-        return None
-
-
-    height = 50 - distance
-
-
-    height = max(0, min(50, height))
-
-
-    return round(height, 1)
-
-
-# =================================
-# THRESHOLD KELEMBAPAN
-# =================================
-
-
-def get_threshold(height):
-
-
-    if height < 10:
-        return 65, 75
-
-
-    elif height < 20:
-        return 55, 65
-
-
-    elif height < 30:
-        return 45, 55
-
-
-    else:
-        return 40, 50
-
-
-# =================================
-# KONTROL BUZZER / SIMULASI POMPA
-# =================================
-
-
-def set_pump(status):
-
-
-    global pump_status
-
-
-    pump_status = status
-
-
-    if status:
-        buzzer.duty_u16(BUZZER_VOLUME)
-        led.value(0)
-    else:
-        buzzer.duty_u16(0)
-        led.value(0)
-
-
-    print(
-        "Status pompa:",
-        "ON" if status else "OFF"
-    )
-
-
-# =================================
-# PERINTAH MQTT
-# =================================
-
-
-def mqtt_callback(topic, msg):
-
-
-    global remote_until
-
-
-    command = msg.decode().strip().upper()
-
-
-    print("Perintah Node-RED:", command)
-
-
-    if command == "ON":
-
-
-        remote_until = time.ticks_add(
-            time.ticks_ms(), 10000
-        )
-
-
-        set_pump(True)
-
-
-    elif command == "OFF":
-
-
-        remote_until = 0
-        set_pump(False)
-
-
-# =================================
-# KONEKSI MQTT
-# =================================
-
-
-def connect_mqtt():
-
-
-    global mqtt
-
-
-    mqtt = MQTTClient(
-        MQTT_CLIENT_ID,
-        MQTT_BROKER,
-        port=MQTT_PORT,
-        keepalive=60
-    )
-
-
-    mqtt.set_callback(mqtt_callback)
-    mqtt.connect()
-    mqtt.subscribe(TOPIC_COMMAND)
-
-
-    print("MQTT berhasil terhubung")
-    print("Menunggu perintah Node-RED")
-
-
-# =================================
-# MENGIRIM DATA TELEMETRI
-# =================================
-
-
-def send_telemetry(height, moisture, threshold_on, threshold_off):
-
-
-    data = {
-        "device_id": DEVICE_ID,
-        "nim": NIM,
-        "plant_height_cm": height,
-        "soil_moisture_pct": moisture,
-        "pump_status": "ON" if pump_status else "OFF",
-        "threshold": {
-            "on": threshold_on,
-            "off": threshold_off
-        },
-        "uptime_ms": time.ticks_ms()
-    }
-
-
-    payload = json.dumps(data)
-
-
-    mqtt.publish(
-        TOPIC_TELEMETRY,
-        payload.encode()
-    )
-
-
-    print("Data terkirim:", payload)
-
-
-# =================================
+        return 0.0
+
+def baca_kelembapan():
+    raw = soil.read()  # 0 - 4095
+    persen = int((raw / 4095) * 100)
+    return max(0, min(100, persen))
+
+# ==========================================
+# CALLBACK PERINTAH MQTT
+# ==========================================
+def on_message(topic, msg):
+    global status_pompa, manual_mode
+    try:
+        perintah = msg.decode().strip().upper()
+        print(f"[MQTT RX] {topic.decode()}: {perintah}")
+        
+        if perintah == "ON":
+            manual_mode = True
+            pump.on()
+            status_pompa = "ON"
+        elif perintah == "OFF":
+            manual_mode = True
+            pump.off()
+            status_pompa = "OFF"
+        elif perintah == "AUTO":
+            manual_mode = False
+        elif perintah == "OTA":
+            cek_ota_github(GITHUB_RAW_URL, VERSION)
+    except Exception as e:
+        print("[MQTT RX Error]:", e)
+
+# ==========================================
 # PROGRAM UTAMA
-# =================================
-
-
+# ==========================================
 connect_wifi()
+cek_ota_github(GITHUB_RAW_URL, VERSION)  # Cek OTA saat pertama kali nyala
 
+client = MQTTClient(MQTT_CLIENT_ID, MQTT_BROKER, port=MQTT_PORT)
+client.set_callback(on_message)
+client.connect()
+client.subscribe(TOPIC_COMMAND)
+print(f"[MQTT] Terhubung ke {MQTT_BROKER} | Subscribe: {TOPIC_COMMAND}")
+
+last_send = 0
+INTERVAL = 3000  # Kirim data setiap 3 detik
 
 while True:
-
-
     try:
-
-
-        if not wifi.isconnected():
-            connect_wifi()
-
-
-        if mqtt is None:
-            connect_mqtt()
-
-
-        mqtt.check_msg()
-
-
-        # Membaca sensor
-        raw, moisture = read_soil()
-        height = read_plant_height()
-
-
-        if height is None:
-            print("Pembacaan HC-SR04 gagal")
-            time.sleep(1)
-            continue
-
-
-        # Menentukan threshold
-        threshold_on, threshold_off = get_threshold(height)
-
-
-        # Memeriksa mode remote
-        current_time = time.ticks_ms()
-
-
-        if remote_until != 0:
-
-
-            if time.ticks_diff(
-                remote_until, current_time
-            ) <= 0:
-
-
-                remote_until = 0
-                print("Mode remote selesai")
-
-
-        # Kontrol otomatis dengan hysteresis
-        if remote_until == 0:
-
-
-            if not pump_status and moisture < threshold_on:
-                set_pump(True)
-
-
-            elif pump_status and moisture >= threshold_off:
-                set_pump(False)
-
-
-        # Menampilkan data
-        print("========================")
-        print("NIM:", NIM)
-        print("Soil raw:", raw)
-        print("Kelembapan:", moisture, "%")
-        print("Tinggi tanaman:", height, "cm")
-        print("Threshold ON:", threshold_on, "%")
-        print("Threshold OFF:", threshold_off, "%")
-        print("Status:", "ON" if pump_status else "OFF")
-
-
-        # Mengirim data MQTT
-        send_telemetry(
-            height,
-            moisture,
-            threshold_on,
-            threshold_off
-        )
-
-
-        time.sleep(3)
-
-
+        client.check_msg()
+        now = time.ticks_ms()
+        
+        if time.ticks_diff(now, last_send) >= INTERVAL:
+            last_send = now
+            
+            tinggi = baca_tinggi_tanaman()
+            kelembapan = baca_kelembapan()
+            
+            # Logika otomatis pompa jika tidak mode manual
+            if not manual_mode:
+                if kelembapan < THRESHOLD_ON:
+                    pump.on()
+                    status_pompa = "ON"
+                elif kelembapan >= THRESHOLD_OFF:
+                    pump.off()
+                    status_pompa = "OFF"
+            
+            payload = {
+                "nim": NIM,
+                "version": VERSION,
+                "tinggi_tanaman": tinggi,
+                "kelembapan": kelembapan,
+                "status_pompa": status_pompa,
+                "threshold_on": THRESHOLD_ON,
+                "threshold_off": THRESHOLD_OFF
+            }
+            
+            data_json = json.dumps(payload)
+            client.publish(TOPIC_TELEMETRY, data_json)
+            print(f"[MQTT TX] {data_json}")
+            
     except Exception as e:
-
-
-        print("Terjadi kesalahan:", e)
-
-
-        set_pump(False)
-
-
+        print("[Loop Error]:", e)
+        time.sleep(2)
         try:
-            if mqtt is not None:
-                mqtt.disconnect()
+            client.connect()
+            client.subscribe(TOPIC_COMMAND)
         except:
             pass
-
-
-        mqtt = None
-
-
-        time.sleep(3)
