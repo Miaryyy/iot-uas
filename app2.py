@@ -10,7 +10,7 @@ from umqtt.simple import MQTTClient
 # ==========================================
 # IDENTITAS & VERSI (OTA)
 # ==========================================
-NIM = "2420304011"
+NIM = "2420304023"
 DEVICE_ID = "esp32-" + NIM
 VERSION = "2.0.0" 
 GITHUB_RAW_URL = "https://raw.githubusercontent.com/Miaryyy/iot-uas/main/app2.py"
